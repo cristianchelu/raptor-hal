@@ -296,6 +296,8 @@ extern int hal_isp_get_af_hist(void *ctx, void *af_hist);
 extern int hal_isp_set_af_hist(void *ctx, const void *af_hist);
 extern int hal_isp_get_af_metrics(void *ctx, void *metrics);
 extern int hal_isp_enable_movestate(void *ctx);
+extern int hal_isp_get_motion_map_info(void *ctx, rss_isp_motion_map_info_t *info);
+extern int hal_isp_read_motion_map(void *ctx, uint8_t *dst, int size);
 extern int hal_isp_disable_movestate(void *ctx);
 extern int hal_isp_set_shading(void *ctx, const void *shading_attr);
 extern int hal_isp_wait_frame(void *ctx, int timeout_ms);
@@ -1136,6 +1138,8 @@ static const rss_hal_ops_t g_ops = {
     .isp_disable_movestate = hal_isp_disable_movestate,
     .isp_set_shading = hal_isp_set_shading,
     .isp_wait_frame = hal_isp_wait_frame,
+    .isp_get_motion_map_info = hal_isp_get_motion_map_info,
+    .isp_read_motion_map = hal_isp_read_motion_map,
     .isp_get_af_weight = hal_isp_get_af_weight,
     .isp_set_af_weight = hal_isp_set_af_weight,
     .isp_get_wb_statis = hal_isp_get_wb_statis,

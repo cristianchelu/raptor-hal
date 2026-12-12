@@ -283,6 +283,13 @@ typedef struct {
     uint32_t size;
 } rss_frame_info_t;
 
+/* ISP 3D-NR motion map geometry (isp_get_motion_map_info) */
+typedef struct {
+    int cols, rows;       /* map size in blocks; one byte per block, row-major */
+    int block_w, block_h; /* frame pixels per block */
+    int frame_w, frame_h; /* the ISP frame the map covers (sensor resolution, full view) */
+} rss_isp_motion_map_info_t;
+
 /* IVS motion detection parameters (RSS wrappers — HAL translates to SDK types) */
 #define RSS_IVS_MAX_ROI 52
 
@@ -1076,6 +1083,13 @@ typedef struct rss_hal_ops {
     int (*isp_disable_movestate)(void *ctx);
     int (*isp_set_shading)(void *ctx, const void *shading_attr);
     int (*isp_wait_frame)(void *ctx, int timeout_ms);
+
+    /* ISP 3D-NR per-block motion map (T31; RSS_ERR_NOTSUP elsewhere).
+     * get_motion_map_info: geometry, -EAGAIN while the 3D-NR is not running.
+     * read_motion_map: copies cols*rows bytes (255 = static, lower = moving)
+     * and returns the count. The ISP rewrites the map once per frame. */
+    int (*isp_get_motion_map_info)(void *ctx, rss_isp_motion_map_info_t *info);
+    int (*isp_read_motion_map)(void *ctx, uint8_t *dst, int size);
 
     /* ISP AF weight (T21+T23+T31+T32+T40+T41) */
     int (*isp_get_af_weight)(void *ctx, void *af_weight);

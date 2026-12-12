@@ -122,6 +122,7 @@ VIDEO_SRCS := src/hal_encoder.c \
               src/hal_tune.c \
               src/hal_framesource.c \
               src/hal_isp.c \
+              src/hal_motion_map.c \
               src/hal_direct.c \
               src/hal_mode.c \
               src/hal_gain.c \
