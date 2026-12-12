@@ -7,13 +7,21 @@
  * frames. Nothing in libimp exposes them; they are read here straight from
  * memory, which makes a motion detector that costs the CPU one copy per frame.
  *
- * Layout, found on a T31N + JXQ03P (2304x1296) camera, 2026-12-12:
- *   ISP core 0x13300000 + 0x7830  physical address of the MDNS buffer
- *                       + 0x7834  map row stride = columns (72)
+ * Layout. Found on a T31N + JXQ03P (2304x1296) camera, 2026-12-12; the
+ * geometry rule is the one open-tx-isp's tx_isp_mdns_layout_build() programs
+ * (it calls this region the MDNS "reference" banks):
+ *   ISP core 0x13300000 + 0x7824  luma reference stride (frame width, 2304)
+ *                       + 0x7830  physical address of bank 0
+ *                       + 0x7834  row stride: ceil(width / 32) rounded up to
+ *                                 8 (72)
  *                       + 0x789c  [31:16] frame height (1296)
- *   map = buffer + 0x48, rows x columns bytes, one per block of
- *   (width / columns) x 16 sensor pixels (32x16); 255 = static, lower = moving.
- *   The ISP rewrites it in a ~10 ms burst once per frame.
+ *   a bank is ceil(height / 16) + 1 rows of that stride; the map is rows
+ *   1..ceil(height / 16), ceil(width / 32) bytes each: one byte per 32x16
+ *   block, 255 = still, lower = moving. The ISP rewrites it in a ~10 ms
+ *   burst once per frame.
+ *   With isp_memopt = 0 the driver gives four banks (0x7830/40/48/50); with
+ *   isp_memopt set (as on the test camera) all four are this one. Which bank
+ *   holds the newest map in the four-bank case is untested: this reads bank 0.
  *
  * Other SoCs answer RSS_ERR_NOTSUP.
  */
@@ -32,9 +40,9 @@
 #define MM_REG_PAGE 0x13307000UL /* ISP core + 0x7000 */
 #define MM_REG_YREF_STRIDE 0x824 /* luma reference stride = frame width */
 #define MM_REG_ADDR 0x830        /* MDNS buffer physical address */
-#define MM_REG_STRIDE 0x834      /* map row stride in bytes = columns */
+#define MM_REG_STRIDE 0x834      /* map row stride in bytes */
 #define MM_REG_SIZE 0x89c        /* [31:16] frame height */
-#define MM_MAP_OFF 0x48
+#define MM_BLOCK_W 32
 #define MM_BLOCK_H 16
 
 static struct {
@@ -42,7 +50,8 @@ static struct {
     volatile uint32_t *regs;
     void *page;
     size_t page_len;
-    const volatile uint8_t *map;
+    const volatile uint8_t *map; /* row 1 of bank 0: the first map row */
+    int stride;                  /* bytes per map row (>= cols) */
     uint32_t base;
     rss_isp_motion_map_info_t info;
 } g_mm = {.fd = -1};
@@ -76,26 +85,29 @@ static int mm_attach(void)
     if (base == g_mm.base && g_mm.map)
         return 0;
 
-    int cols = (int)g_mm.regs[MM_REG_STRIDE / 4];
+    int stride = (int)g_mm.regs[MM_REG_STRIDE / 4];
     int width = (int)(g_mm.regs[MM_REG_YREF_STRIDE / 4] & 0xffff);
     int height = (int)(g_mm.regs[MM_REG_SIZE / 4] >> 16);
-    if (cols <= 0 || cols > 256 || width <= 0 || height <= 0 || width % cols)
-        return -EPROTO;
+    int cols = (width + MM_BLOCK_W - 1) / MM_BLOCK_W;
     int rows = (height + MM_BLOCK_H - 1) / MM_BLOCK_H;
+    if (width <= 0 || height <= 0 || stride < cols || stride > 512 || stride % 4)
+        return -EPROTO;
 
     mm_unmap_buffer();
     unsigned long pg = base & ~0xfffUL;
-    size_t need = (base - pg) + MM_MAP_OFF + (size_t)cols * rows;
+    /* one header row, then the map rows */
+    size_t need = (base - pg) + (size_t)stride * (rows + 1);
     g_mm.page_len = (need + 0xfff) & ~0xfffUL;
     void *p = mmap(NULL, g_mm.page_len, PROT_READ, MAP_SHARED, g_mm.fd, pg);
     if (p == MAP_FAILED)
         return -errno;
     g_mm.page = p;
-    g_mm.map = (const volatile uint8_t *)p + (base - pg) + MM_MAP_OFF;
+    g_mm.map = (const volatile uint8_t *)p + (base - pg) + stride;
+    g_mm.stride = stride;
     g_mm.base = base;
     g_mm.info.cols = cols;
     g_mm.info.rows = rows;
-    g_mm.info.block_w = width / cols;
+    g_mm.info.block_w = MM_BLOCK_W;
     g_mm.info.block_h = MM_BLOCK_H;
     g_mm.info.frame_w = width;
     g_mm.info.frame_h = height;
@@ -127,15 +139,20 @@ int hal_isp_read_motion_map(void *ctx, uint8_t *dst, int size)
     int n = g_mm.info.cols * g_mm.info.rows;
     if (size < n)
         return RSS_ERR_INVAL;
-    /* the mapping is uncached: word loads, ~4x faster than byte loads */
-    const volatile uint32_t *s = (const volatile uint32_t *)g_mm.map;
-    int words = n / 4;
-    for (int i = 0; i < words; i++) {
-        uint32_t w = s[i];
-        memcpy(dst + 4 * i, &w, 4);
+    /* the mapping is uncached: word loads, ~4x faster than byte loads;
+     * rows start word-aligned (stride % 4 == 0, base 8-byte aligned) */
+    int cols = g_mm.info.cols, words = cols / 4;
+    for (int r = 0; r < g_mm.info.rows; r++) {
+        const volatile uint8_t *row = g_mm.map + (size_t)r * g_mm.stride;
+        const volatile uint32_t *s = (const volatile uint32_t *)row;
+        uint8_t *d = dst + (size_t)r * cols;
+        for (int i = 0; i < words; i++) {
+            uint32_t w = s[i];
+            memcpy(d + 4 * i, &w, 4);
+        }
+        for (int i = words * 4; i < cols; i++)
+            d[i] = row[i];
     }
-    for (int i = words * 4; i < n; i++)
-        dst[i] = g_mm.map[i];
     return n;
 }
 
