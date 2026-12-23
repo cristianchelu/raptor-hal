@@ -127,7 +127,9 @@ TEST nn_api_heads_are_libjzdl_bytes(void)
     uint8_t *rgb = slurp(DIR "tiny.rgb", &ilen);
     rss_nn_tensor_t in, t[8];
     const void *x[1], *out[8];
+    log_capture_reset();
     rss_nn_t *nn = hal_nn_load(DIR "tiny.bin");
+    ASSERT_EQ(0, logged.errors); /* no other backend complains about it */
 
     ASSERT(ref && rgb && rlen > 12);
     ASSERT(nn != NULL);

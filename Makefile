@@ -22,6 +22,8 @@
 #   JZDL_INCLUDE    - Path to Ingenic jzdl headers: build hal_jzdl_* on libjzdl.m.so
 #   OJZDL           - Set to 1 to build hal_jzdl_* on ojzdl, the open runtime in
 #                     src/ojzdl (no libjzdl, no libstdc++); exclusive with JZDL_INCLUDE
+#   OGX             - Set to 1, with OJZDL=1, to also run .ogx models (src/ojzdl/ogx, converted
+#                     from ONNX by thingino-ai)
 #   URANUS_INCLUDE  - Path to Magik Uranus nna2 headers (T41): build hal_jzdl_* on the
 #                     NNA through Ingenic's Uranus runtime; exclusive with JZDL_INCLUDE
 #   DEBUG           - Set to 1 for debug build
@@ -173,6 +175,19 @@ $(OJZDL_SRCS:.c=.o): CFLAGS += $(OJZDL_FLAGS)
 src/hal_nn.o: CFLAGS += -DHAL_NN_OJZDL
 endif
 
+# OGX models beside the JZDL ones, on the same MXU2 kernels (src/ojzdl)
+OGX ?=
+OGX_SRCS :=
+ifeq ($(OGX),1)
+ifneq ($(OJZDL),1)
+$(error OGX=1 needs OJZDL=1)
+endif
+OGX_SRCS := src/hal_nn_ogx.c src/ojzdl/ogx/nn.c src/ojzdl/ogx/ogx.c src/ojzdl/ogx/conv_mxu2.c src/ojzdl/ogx/nnaeng.c src/ojzdl/ogx/nnacpu.c
+VIDEO_SRCS += $(OGX_SRCS)
+$(OGX_SRCS:.c=.o): CFLAGS += -D_POSIX_C_SOURCE=200809L -ffp-contract=off -O2 -DOGX_MXU2 -DOJZDL_MXU2 -Isrc/ojzdl
+src/hal_nn.o: CFLAGS += -DHAL_NN_OGX
+endif
+
 CXX_SRCS :=
 ifneq ($(JZDL_INCLUDE),)
 CXX_SRCS += src/hal_ivs_jzdl.cpp
@@ -197,12 +212,12 @@ endif
 
 # NN: libraptor_hal_nn.a, the tensor API (include/raptor_hal_nn.h) with its
 # pre- and post-processing. No vendor SDK: any process links it. Backends:
-# ojzdl (OJZDL=1). hal_log.c is the log hook, also in the other archives: an
+# ojzdl (OJZDL=1), ogx (OGX=1). hal_log.c is the log hook, also in the other archives: an
 # archive member is pulled only for an undefined symbol, so a process that
 # links several archives gets one copy.
 NN_SRCS := src/hal_nn.c src/hal_ivs_yolo.c src/ojzdl/ojzdl_resize.c src/hal_log.c
 ifeq ($(OJZDL),1)
-NN_SRCS += src/hal_nn_ojzdl.c src/ojzdl/ojzdl.c src/ojzdl/ojzdl_mxu2.c
+NN_SRCS += src/hal_nn_ojzdl.c src/ojzdl/ojzdl.c src/ojzdl/ojzdl_mxu2.c $(OGX_SRCS)
 else
 src/ojzdl/ojzdl_resize.o: CFLAGS += $(OJZDL_BASE_FLAGS)
 endif

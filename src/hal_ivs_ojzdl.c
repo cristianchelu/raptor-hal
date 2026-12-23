@@ -4,10 +4,10 @@
  * Same C API and results as hal_ivs_jzdl.cpp (hal_jzdl_create / _detect /
  * _destroy), without Ingenic's libjzdl.m.so or libstdc++. A shim: the model
  * runs through hal_nn_* (the ojzdl backend: JZDL v4/v5 models, output
- * bit-identical to libjzdl), the frame is fitted by hal_nn_resize_nv12
- * (jzdl::resize exactly for 640x360 -> 416x320 / 320x416), and the boxes
- * come from hal_nn_yolo_* (hal_ivs_yolo.c). It goes once rvd's detection
- * moves to its own daemon.
+ * bit-identical to libjzdl; with OGX=1 also .ogx models), the frame is
+ * fitted by hal_nn_resize_nv12 (jzdl::resize exactly for 640x360 ->
+ * 416x320 / 320x416), and the boxes come from hal_nn_yolo_*
+ * (hal_ivs_yolo.c). It goes once rvd's detection moves to its own daemon.
  * Build with OJZDL=1 instead of JZDL_INCLUDE.
  *
  * Copyright (C) 2026 Thingino Project

@@ -9,13 +9,16 @@ CFLAGS += -fno-sanitize-recover=all
 CFLAGS += -DPLATFORM_T31 -I$(SDK_INCLUDE) -I$(SDK_INCLUDE)/imp
 LDFLAGS = -fsanitize=$(SAN) -lm
 
-TEST_SRCS = main.c log_capture.c test_tune.c test_yolo.c test_direct.c test_mode.c test_gain.c test_rc.c test_ojzdl.c
+TEST_SRCS = main.c log_capture.c test_tune.c test_yolo.c test_direct.c test_mode.c test_gain.c test_rc.c test_ojzdl.c test_ogx.c
 LIB_SRCS = ../src/hal_tune.c ../src/hal_ivs_yolo.c ../src/hal_direct.c ../src/hal_mode.c ../src/hal_gain.c ../src/hal_rc.c
 # ojzdl (OJZDL=1), plain C path; no fused multiply-add, or the head floats round differently
 OJZDL_SRCS = ../src/ojzdl/ojzdl.c ../src/ojzdl/ojzdl_mxu2.c ../src/ojzdl/ojzdl_resize.c
 # the NN API with its ojzdl backend (log_capture.c is the log hook, not hal_log.c)
 NN_SRCS = ../src/hal_nn.c ../src/hal_nn_ojzdl.c
-CFLAGS += -ffp-contract=off -DHAL_NN_OJZDL
+# and the OGX backend (OGX=1), portable C path
+NN_SRCS += ../src/hal_ivs_ojzdl.c ../src/hal_nn_ogx.c ../src/ojzdl/ogx/nn.c ../src/ojzdl/ogx/ogx.c ../src/ojzdl/ogx/conv_mxu2.c ../src/ojzdl/ogx/nnaeng.c ../src/ojzdl/ogx/nnacpu.c
+CFLAGS += -ffp-contract=off -DHAL_NN_OJZDL -DHAL_NN_OGX -I../src/ojzdl
+LDFLAGS += -pthread
 
 tests: $(TEST_SRCS) $(LIB_SRCS) $(OJZDL_SRCS) $(NN_SRCS) ../include/raptor_hal_nn.h ../src/hal_nn_internal.h ../src/hal_tune.h ../src/hal_ivs_yolo.h ../src/hal_direct.h ../src/hal_mode.h ../src/hal_gain.h ../src/hal_rc.h ../src/hal_log.h ../src/ojzdl/ojzdl.h log_capture.h yolo_vectors.h greatest.h
 	$(CC) $(CFLAGS) -o $@ $(TEST_SRCS) $(LIB_SRCS) $(OJZDL_SRCS) $(NN_SRCS) $(LDFLAGS)
@@ -31,6 +34,10 @@ tests_rc_%: test_rc.c rc_main.c ../src/hal_rc.c ../src/hal_rc.h ../src/hal_log.h
 		-I$(INGENIC_HEADERS)/$*/$(word 2,$(subst :, ,$(filter $*:%,$(RC_FAMILIES)))) \
 		-I$(INGENIC_HEADERS)/$*/$(word 2,$(subst :, ,$(filter $*:%,$(RC_FAMILIES))))/imp \
 		-o $@ test_rc.c rc_main.c ../src/hal_rc.c $(LDFLAGS)
+
+# hal_nn_load over two backends: the real hal_nn.c, stand-ins for the engines
+test_nn_load: test_nn_load.c log_capture.c ../src/hal_nn.c ../src/hal_nn_internal.h ../include/raptor_hal_nn.h
+	$(CC) $(CFLAGS) -o $@ test_nn_load.c log_capture.c ../src/hal_nn.c ../src/hal_ivs_yolo.c ../src/ojzdl/ojzdl_resize.c $(LDFLAGS)
 
 # The Uranus backend's core-0 pin (C++, no SDK)
 CXX ?= g++
@@ -65,9 +72,10 @@ $(I6C_TESTS): %: %.c $(wildcard ../src/infinity6c/*.c ../src/infinity6c/*.h ../i
 	$(CC) $(I6C_TEST_CFLAGS) -o $@ $< \
 		$(if $(filter test_%,$@),../src/infinity6c/i6c_mi.c -ldl) $(LDFLAGS)
 
-test: tests $(RC_BINS) test_nna_pin $(ISP_BINS) $(I6C_TESTS)
+test: tests $(RC_BINS) test_nn_load test_nna_pin $(ISP_BINS) $(I6C_TESTS)
 	./tests
 	for t in $(RC_BINS); do ./$$t || exit 1; done
+	./test_nn_load
 	./test_nna_pin
 	for t in $(ISP_BINS); do ./$$t || exit 1; done
 	for t in $(I6C_TESTS); do ./$$t || exit 1; done
@@ -77,6 +85,6 @@ test-i6c: $(I6C_TESTS)
 	for t in $(I6C_TESTS); do ./$$t || exit 1; done
 
 clean:
-	rm -f tests tests_rc_* test_nna_pin test_isp_imp_* $(I6C_TESTS)
+	rm -f tests tests_rc_* test_nn_load test_nna_pin test_isp_imp_* $(I6C_TESTS)
 
 .PHONY: test test-i6c clean

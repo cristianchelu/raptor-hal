@@ -7,6 +7,7 @@ extern SUITE(mode_suite);
 extern SUITE(gain_suite);
 extern SUITE(rc_suite);
 extern SUITE(ojzdl_suite);
+extern SUITE(ogx_suite);
 
 GREATEST_MAIN_DEFS();
 
@@ -20,5 +21,6 @@ int main(int argc, char **argv)
     RUN_SUITE(gain_suite);
     RUN_SUITE(rc_suite);
     RUN_SUITE(ojzdl_suite);
+    RUN_SUITE(ogx_suite);
     GREATEST_MAIN_END();
 }

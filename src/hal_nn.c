@@ -16,6 +16,9 @@
 
 /* tried in order; the first that loads the file runs it */
 static const hal_nn_backend_t *const backends[] = {
+#ifdef HAL_NN_OGX
+    &hal_nn_ogx, /* first: it tells its files by their magic, without a log line */
+#endif
 #ifdef HAL_NN_OJZDL
     &hal_nn_ojzdl,
 #endif
