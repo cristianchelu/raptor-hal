@@ -45,7 +45,8 @@ int ojzdl_forward(ojzdl_net *n);
 const float *ojzdl_output(const ojzdl_net *n, size_t *count);
 
 /* Any blob after forward: int8 activations (dtype 20) or floats (heads).
- * Returns 0 if the blob exists; fills shape and exactly one of i8 / f32. */
+ * Returns 0 if the blob exists; fills shape and exactly one of i8 / f32.
+ * Without ojzdl_keep_blobs(n, 1), a concat input written in place returns -1. */
 int ojzdl_blob(const ojzdl_net *n, int blob, int *h, int *w, int *c, int *bits,
                const int8_t **i8, const float **f32);
 
@@ -79,6 +80,9 @@ int ojzdl_resize_rows(ojzdl_resize *r, const uint8_t *(*get_row)(void *ctx, int 
  * u, v = chroma - 128, each clamped to 0..255. Identical bytes to converting
  * the frame row by row and calling ojzdl_resize_rows. */
 int ojzdl_resize_nv12(ojzdl_resize *r, const uint8_t *nv12, uint8_t *dst);
+/* The same resize without the colour conversion, for a model whose input is YUV: dst is Y, U, V
+ * interleaved, one triple per pixel (an NV12 chroma pair serves its 2x2 pixels before the resize). */
+int ojzdl_resize_nv12_yuv(ojzdl_resize *r, const uint8_t *nv12, uint8_t *dst);
 
 #ifdef __cplusplus
 }
