@@ -70,12 +70,17 @@ int hal_nn_run(rss_nn_t *nn, const void *const *in, const void **out);
 typedef struct rss_nn_resize rss_nn_resize_t;
 rss_nn_resize_t *hal_nn_resize_create(int src_w, int src_h, int dst_w, int dst_h);
 int hal_nn_resize_nv12(rss_nn_resize_t *r, const uint8_t *nv12, uint8_t *rgb);
+/* The same without the colour conversion, for a model whose input is Y, U, V
+ * per pixel: an OGX model says so by naming its input "yuv". */
+int hal_nn_resize_nv12_yuv(rss_nn_resize_t *r, const uint8_t *nv12, uint8_t *yuv);
 void hal_nn_resize_free(rss_nn_resize_t *r);
 
 /* YOLOv5-style anchor heads (the #26 decode). Thresholds, anchors and class
  * count come from param (the [motion] keys). create() checks the model's
  * heads against them once: F32, HWC, c = 3 x (5 + classes), strides 8/16/32
- * of the input, in any order; NULL, logged, if they don't fit. decode()
+ * of the input, in any order; NULL, logged, if they don't fit. Heads named
+ * "ltrb..." are anchor-free: c = 5 + classes (objectness, left, top, right,
+ * bottom, class scores), and param's anchors are not used. decode()
  * takes the heads' data in that order (hal_nn_run's out[]) and scales the
  * boxes from the model input to frame_w x frame_h as a stretch. */
 typedef struct rss_nn_yolo rss_nn_yolo_t;

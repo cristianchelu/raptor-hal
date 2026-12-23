@@ -4,7 +4,7 @@
  * Same C API and results as hal_ivs_jzdl.cpp (hal_jzdl_create / _detect /
  * _destroy), without Ingenic's libjzdl.m.so or libstdc++. A shim: the model
  * runs through hal_nn_* (the ojzdl backend: JZDL v4/v5 models, output
- * bit-identical to libjzdl), the frame is fitted by hal_nn_resize_nv12
+ * bit-identical to libjzdl; with OGX=1 also .ogx models), the frame is fitted by hal_nn_resize_nv12
  * (jzdl::resize exactly for 640x360 -> 416x320 / 320x416), and the boxes
  * come from hal_nn_yolo_* (hal_ivs_yolo.c). It goes once rvd's detection
  * moves to its own daemon.
@@ -19,13 +19,17 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 typedef struct {
     rss_nn_t *nn;
     rss_nn_resize_t *rs;
     rss_nn_yolo_t *yolo;
     int frame_w, frame_h;
-    uint8_t *in_buf; /* model input, RGB */
+    uint8_t *in_buf; /* model input: RGB, or YUV when the model says so */
+    int (*fit)(rss_nn_resize_t *r, const uint8_t *nv12, uint8_t *in);
+    int nrun;     /* since the last timing line */
+    double ms[3]; /* fit, net, decode */
 } ojzdl_ctx_t;
 
 static void ctx_free(ojzdl_ctx_t *c)
@@ -71,30 +75,56 @@ void *hal_jzdl_create(const rss_ivs_jzdl_param_t *param)
     }
     c->yolo = hal_nn_yolo_create(param, &in, heads, nheads);
     c->rs = hal_nn_resize_create(c->frame_w, c->frame_h, in.dims[1], in.dims[0]);
+    c->fit = strcmp(in.name, "yuv") ? hal_nn_resize_nv12 : hal_nn_resize_nv12_yuv;
     c->in_buf = malloc(in.bytes);
     if (!c->yolo || !c->rs || !c->in_buf) {
         ctx_free(c);
         return NULL;
     }
-    HAL_LOG_INFO("JZDL: ready (%dx%d -> %dx%d, %d classes, conf=%.2f, nms=%.2f, %s)", c->frame_w,
-                 c->frame_h, in.dims[1], in.dims[0], param->num_classes,
-                 (double)param->conf_threshold, (double)param->nms_threshold,
+    HAL_LOG_INFO("JZDL: ready (%dx%d -> %dx%d %s, %d classes, conf=%.2f, nms=%.2f, %s)", c->frame_w,
+                 c->frame_h, in.dims[1], in.dims[0], c->fit == hal_nn_resize_nv12 ? "RGB" : "YUV",
+                 param->num_classes, (double)param->conf_threshold, (double)param->nms_threshold,
                  hal_nn_backend(c->nn));
     return c;
+}
+
+static double now_ms(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
 int hal_jzdl_detect(void *handle, const uint8_t *nv12_data, rss_ivs_detect_result_t *result)
 {
     ojzdl_ctx_t *c = handle;
     const void *in[1], *out[3];
+    double t[4];
+    int ret;
 
     if (!handle || !nv12_data || !result)
         return RSS_ERR_INVAL;
     result->count = 0;
     in[0] = c->in_buf;
-    if (hal_nn_resize_nv12(c->rs, nv12_data, c->in_buf) || hal_nn_run(c->nn, in, out))
+    t[0] = now_ms();
+    if (c->fit(c->rs, nv12_data, c->in_buf))
         return RSS_ERR;
-    return hal_nn_yolo_decode(c->yolo, out, c->frame_w, c->frame_h, result);
+    t[1] = now_ms();
+    if (hal_nn_run(c->nn, in, out))
+        return RSS_ERR;
+    t[2] = now_ms();
+    ret = hal_nn_yolo_decode(c->yolo, out, c->frame_w, c->frame_h, result);
+    t[3] = now_ms();
+    for (int k = 0; k < 3; k++)
+        c->ms[k] += t[k + 1] - t[k];
+    if (++c->nrun == 100) {
+        HAL_LOG_DBG("JZDL: mean of 100: input %.1f, network %.1f, boxes %.1f ms", c->ms[0] / 100,
+                    c->ms[1] / 100, c->ms[2] / 100);
+        c->nrun = 0;
+        memset(c->ms, 0, sizeof(c->ms));
+    }
+    return ret;
 }
 
 void hal_jzdl_destroy(void *handle)

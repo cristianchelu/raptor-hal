@@ -16,6 +16,9 @@
 
 /* tried in order; the first that loads the file runs it */
 static const hal_nn_backend_t *const backends[] = {
+#ifdef HAL_NN_OGX
+    &hal_nn_ogx, /* first: it tells its files by their magic, without a log line */
+#endif
 #ifdef HAL_NN_OJZDL
     &hal_nn_ojzdl,
 #endif
@@ -127,13 +130,21 @@ int hal_nn_resize_nv12(rss_nn_resize_t *r, const uint8_t *nv12, uint8_t *rgb)
     return ojzdl_resize_nv12((ojzdl_resize *)r, nv12, rgb) ? RSS_ERR : RSS_OK;
 }
 
+int hal_nn_resize_nv12_yuv(rss_nn_resize_t *r, const uint8_t *nv12, uint8_t *yuv)
+{
+    if (!r || !nv12 || !yuv)
+        return RSS_ERR_INVAL;
+    return ojzdl_resize_nv12_yuv((ojzdl_resize *)r, nv12, yuv) ? RSS_ERR : RSS_OK;
+}
+
 void hal_nn_resize_free(rss_nn_resize_t *r)
 {
     ojzdl_resize_free((ojzdl_resize *)r);
 }
 
 /* ================================================================
- * Post-processing: YOLO anchor heads (hal_ivs_yolo.c)
+ * Post-processing: YOLO anchor heads and anchor-free ltrb heads
+ * (hal_ivs_yolo.c)
  * ================================================================ */
 
 struct rss_nn_yolo {
@@ -158,17 +169,21 @@ rss_nn_yolo_t *hal_nn_yolo_create(const rss_ivs_jzdl_param_t *param, const rss_n
         return NULL;
     if (hal_yolo_init(&y->y, param, input->dims[1], input->dims[0]) != RSS_OK)
         goto fail;
+    /* the model says it in the output's name: a channel count alone could be
+     * a 3-anchor head of another class count */
+    y->y.ltrb = !strncmp(heads[0].name, "ltrb", 4);
     for (int k = 0; k < nheads; k++) {
         const rss_nn_tensor_t *t = &heads[k];
+        int na = y->y.ltrb ? 1 : HAL_YOLO_MAX_ANCHORS;
 
         /* 3 anchors exactly: otherwise persondet's 18 channels (3 x (5 + 1))
          * pass as 2 x (5 + 4) when num_classes is 4 */
-        if (t->dtype != RSS_NN_F32 || t->rank != 3 ||
-            t->dims[2] != HAL_YOLO_MAX_ANCHORS * (5 + param->num_classes) ||
+        if (t->dtype != RSS_NN_F32 || t->rank != 3 || t->dims[2] != na * (5 + param->num_classes) ||
+            y->y.ltrb != !strncmp(t->name, "ltrb", 4) ||
             !hal_yolo_head_ok(&y->y, t->dims[0], t->dims[1], t->dims[2])) {
-            HAL_LOG_ERR("NN: output %s (%dx%dx%d) is not a %d-class YOLO head (3 x %d "
+            HAL_LOG_ERR("NN: output %s (%dx%dx%d) is not a %d-class YOLO head (%d x %d "
                         "channels) at stride 8/16/32 of a %dx%d input",
-                        t->name, t->dims[0], t->dims[1], t->dims[2], param->num_classes,
+                        t->name, t->dims[0], t->dims[1], t->dims[2], param->num_classes, na,
                         5 + param->num_classes, input->dims[1], input->dims[0]);
             goto fail;
         }

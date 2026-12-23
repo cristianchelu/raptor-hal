@@ -9,13 +9,16 @@ CFLAGS += -fno-sanitize-recover=all
 CFLAGS += -DPLATFORM_T31 -I$(SDK_INCLUDE) -I$(SDK_INCLUDE)/imp
 LDFLAGS = -fsanitize=$(SAN) -lm
 
-TEST_SRCS = main.c log_capture.c test_tune.c test_yolo.c test_direct.c test_mode.c test_gain.c test_rc.c test_ojzdl.c
+TEST_SRCS = main.c log_capture.c test_tune.c test_yolo.c test_direct.c test_mode.c test_gain.c test_rc.c test_ojzdl.c test_ogx.c
 LIB_SRCS = ../src/hal_tune.c ../src/hal_ivs_yolo.c ../src/hal_direct.c ../src/hal_mode.c ../src/hal_gain.c ../src/hal_rc.c
 # ojzdl (OJZDL=1), plain C path; no fused multiply-add, or the head floats round differently
 OJZDL_SRCS = ../src/ojzdl/ojzdl.c ../src/ojzdl/ojzdl_mxu2.c ../src/ojzdl/ojzdl_resize.c
 # the NN API with its ojzdl backend (log_capture.c is the log hook, not hal_log.c)
 NN_SRCS = ../src/hal_nn.c ../src/hal_nn_ojzdl.c
-CFLAGS += -ffp-contract=off -DHAL_NN_OJZDL
+# and the OGX backend (OGX=1), portable C path
+NN_SRCS += ../src/hal_ivs_ojzdl.c ../src/hal_nn_ogx.c ../src/ogx/nn.c ../src/ogx/ogx.c ../src/ogx/conv_mxu2.c ../src/ogx/nnaeng.c ../src/ogx/nnacpu.c
+CFLAGS += -ffp-contract=off -DHAL_NN_OJZDL -DHAL_NN_OGX -I../src/ojzdl
+LDFLAGS += -pthread
 
 tests: $(TEST_SRCS) $(LIB_SRCS) $(OJZDL_SRCS) $(NN_SRCS) ../include/raptor_hal_nn.h ../src/hal_nn_internal.h ../src/hal_tune.h ../src/hal_ivs_yolo.h ../src/hal_direct.h ../src/hal_mode.h ../src/hal_gain.h ../src/hal_rc.h ../src/hal_log.h ../src/ojzdl/ojzdl.h log_capture.h yolo_vectors.h greatest.h
 	$(CC) $(CFLAGS) -o $@ $(TEST_SRCS) $(LIB_SRCS) $(OJZDL_SRCS) $(NN_SRCS) $(LDFLAGS)
