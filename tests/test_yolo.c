@@ -599,6 +599,71 @@ TEST nn_yolo_refuses_heads_that_do_not_fit(void)
     PASS();
 }
 
+/* anchor-free heads, as thingino-ai's RV nets: param's anchors are unused */
+static rss_ivs_jzdl_param_t ltrb_param(int nc)
+{
+    rss_ivs_jzdl_param_t p = {0};
+
+    p.num_classes = nc;
+    p.conf_threshold = 0.3f;
+    p.nms_threshold = 0.5f;
+    return p;
+}
+
+TEST nn_yolo_ltrb_heads_need_their_name_and_channels(void)
+{
+    rss_nn_tensor_t in = {.name = "image", .dtype = RSS_NN_U8, .rank = 3, .dims = {64, 96, 3}};
+    rss_nn_tensor_t t[2] = {{.name = "ltrb16", .dtype = RSS_NN_F32, .rank = 3, .dims = {4, 6, 8}},
+                            {.name = "ltrb32", .dtype = RSS_NN_F32, .rank = 3, .dims = {2, 3, 8}}};
+    rss_ivs_jzdl_param_t p = ltrb_param(3), p4 = ltrb_param(4);
+    rss_nn_yolo_t *y = hal_nn_yolo_create(&p, &in, t, 2);
+
+    ASSERT(y != NULL);
+    hal_nn_yolo_free(y);
+    /* another class count */
+    ASSERT_EQ(NULL, hal_nn_yolo_create(&p4, &in, t, 2));
+    /* one head of each kind */
+    strcpy(t[1].name, "head1");
+    ASSERT_EQ(NULL, hal_nn_yolo_create(&p, &in, t, 2));
+    /* 5 + 3 channels without the name: not a 3-anchor head either */
+    strcpy(t[0].name, "head0");
+    ASSERT_EQ(NULL, hal_nn_yolo_create(&p, &in, t, 2));
+    PASS();
+}
+
+TEST nn_yolo_ltrb_boxes_and_bad_values(void)
+{
+    rss_nn_tensor_t in = {.name = "image", .dtype = RSS_NN_U8, .rank = 3, .dims = {64, 96, 3}};
+    rss_nn_tensor_t t = {.name = "ltrb32", .dtype = RSS_NN_F32, .rank = 3, .dims = {2, 3, 8}};
+    rss_ivs_jzdl_param_t p = ltrb_param(3);
+    rss_nn_yolo_t *y = hal_nn_yolo_create(&p, &in, &t, 1);
+    rss_ivs_detect_result_t r;
+    float h[2 * 3 * 8];
+    const void *d[1] = {h};
+
+    ASSERT(y != NULL);
+    for (int i = 0; i < 6; i++) {
+        float c[8] = {5, 0, 0, 0, 0, -9, 5, -9};
+
+        memcpy(h + 8 * i, c, sizeof(c));
+    }
+    h[0] = NAN;      /* objectness */
+    h[8 + 6] = NAN;  /* class score */
+    h[16 + 1] = NAN; /* a side */
+    h[24 + 3] = INFINITY;
+    h[32 + 0] = -9.0f; /* below the threshold */
+    ASSERT_EQ(RSS_OK, hal_nn_yolo_decode(y, d, 96, 64, &r));
+    ASSERT_EQ(1, r.count);
+    ASSERT_EQ(1, r.detections[0].class_id);
+    /* cell (2, 1): centre 80, 48; every side softplus(0) * 32 = 22.18 */
+    ASSERT_EQ(57, r.detections[0].box.p0_x);
+    ASSERT_EQ(25, r.detections[0].box.p0_y);
+    ASSERT_EQ(95, r.detections[0].box.p1_x);
+    ASSERT_EQ(63, r.detections[0].box.p1_y);
+    hal_nn_yolo_free(y);
+    PASS();
+}
+
 SUITE(yolo_suite)
 {
     RUN_TEST(two_heads_persondet_order);
@@ -620,4 +685,6 @@ SUITE(yolo_suite)
     RUN_TEST(nan_logits_dropped);
     RUN_TEST(nn_yolo_same_as_packed);
     RUN_TEST(nn_yolo_refuses_heads_that_do_not_fit);
+    RUN_TEST(nn_yolo_ltrb_heads_need_their_name_and_channels);
+    RUN_TEST(nn_yolo_ltrb_boxes_and_bad_values);
 }

@@ -117,7 +117,8 @@ static int head_setup(const hal_yolo_t *y, hal_yolo_head_t *h, int gh, int gw, i
         return -1;
     s = y->input_w / gw;
     si = stride_index(s);
-    if (si < 0 || s * gw != y->input_w || s * gh != y->input_h || c / per > HAL_YOLO_MAX_ANCHORS)
+    if (si < 0 || s * gw != y->input_w || s * gh != y->input_h || c / per > HAL_YOLO_MAX_ANCHORS ||
+        (y->ltrb && c != per))
         return -1;
     h->gh = gh;
     h->gw = gw;
@@ -226,6 +227,42 @@ static const float *decode_head(hal_yolo_t *y, const hal_yolo_head_t *h, const f
     return p;
 }
 
+static inline float softplus(float x)
+{
+    return x > 30.0f ? x : log1pf(expf(x));
+}
+
+/* an anchor-free head (thingino-ai's RV nets): per cell objectness, left,
+ * top, right, bottom, class scores */
+static void decode_head_ltrb(hal_yolo_t *y, const hal_yolo_head_t *h, const float *p)
+{
+    for (int gy = 0; gy < h->gh; gy++) {
+        for (int gx = 0; gx < h->gw; gx++, p += 5 + y->num_classes) {
+            float cx = (gx + 0.5f) * h->stride, cy = (gy + 0.5f) * h->stride, t;
+            hal_yolo_box_t b;
+            int best = 0;
+
+            if (p[0] < y->min_logit)
+                continue;
+            for (int c = 1; c < y->num_classes; c++)
+                if (p[5 + c] > p[5 + best])
+                    best = c;
+            b.score = sigmoid(p[0]) * sigmoid(p[5 + best]);
+            t = best < RSS_IVS_MAX_CLASSES ? y->conf[best] : y->conf_default;
+            if (!(b.score >= t)) /* NaN fails too */
+                continue;
+            b.x1 = cx - softplus(p[1]) * h->stride;
+            b.y1 = cy - softplus(p[2]) * h->stride;
+            b.x2 = cx + softplus(p[3]) * h->stride;
+            b.y2 = cy + softplus(p[4]) * h->stride;
+            if (!isfinite(b.x1) || !isfinite(b.y1) || !isfinite(b.x2) || !isfinite(b.y2))
+                continue;
+            b.cls = best;
+            cand_add(y, &b);
+        }
+    }
+}
+
 static void decode(hal_yolo_t *y, const float *p)
 {
     y->ncand = 0;
@@ -288,7 +325,10 @@ int hal_yolo_decode_head(hal_yolo_t *y, const float *p, int gh, int gw, int c)
 
     if (head_setup(y, &h, gh, gw, c))
         return RSS_ERR;
-    decode_head(y, &h, p);
+    if (y->ltrb)
+        decode_head_ltrb(y, &h, p);
+    else
+        decode_head(y, &h, p);
     return RSS_OK;
 }
 

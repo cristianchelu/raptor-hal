@@ -1,8 +1,8 @@
 /*
  * hal_ivs_yolo.h -- YOLO post-processing shared by the detection backends
  *
- * Decodes YOLOv5-style heads (HWC, c = anchors x (5 + classes)), applies
- * per-class thresholds and per-class NMS.
+ * Decodes YOLOv5-style heads (HWC, c = anchors x (5 + classes)) and
+ * anchor-free ltrb heads, applies per-class thresholds and per-class NMS.
  *
  * Two ways in:
  * - hal_yolo_run(): a JZDL model's packed output (layer type 76: every head
@@ -57,6 +57,7 @@ typedef struct {
 
 typedef struct {
     int input_w, input_h, num_classes;
+    bool ltrb; /* anchor-free heads; set after hal_yolo_init(), which clears it */
     float conf[RSS_IVS_MAX_CLASSES]; /* threshold per class (num_classes used) */
     float conf_default;              /* classes past RSS_IVS_MAX_CLASSES */
     float min_logit;                 /* objectness logit below which a cell is skipped */
@@ -88,6 +89,9 @@ int hal_yolo_run(hal_yolo_t *y, const float *out, size_t n, int frame_w, int fra
  * gh x gw x c floats HWC (c = anchors x (5 + num_classes), anchor-major,
  * values before the sigmoid); the stride is input_w / gw and must be 8, 16
  * or 32. RSS_ERR (nothing decoded) if the head doesn't fit the model.
+ * With y->ltrb a head has one box per cell, c = 5 + num_classes: objectness,
+ * left, top, right, bottom, class scores; a side is softplus(value) * stride
+ * from the cell's centre.
  * finish() runs NMS and returns the number of boxes kept, best first, in
  * y->cand[] in model input pixels. */
 void hal_yolo_begin(hal_yolo_t *y);
