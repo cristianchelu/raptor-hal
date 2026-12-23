@@ -329,6 +329,7 @@ clean:
 	@echo "  CLEAN"
 	$(Q)rm -f $(ALL_OBJS) $(DEPS) src/hal_v4l2.o src/hal_v4l2.d src/hal_novatek.o src/hal_novatek.d \
 		$(LIB_VIDEO) $(LIB_AUDIO) libraptor_hal_nn.a
+	$(Q)rm -f src/ojzdl/ogx/*.o src/ojzdl/ogx/*.d src/ojzdl/*.o src/ojzdl/*.d src/hal_nn_*.o src/hal_nn_*.d src/hal_ivs_*.o src/hal_ivs_*.d
 	$(Q)rm -f src/infinity6c/*.o src/infinity6c/*.d src/infinity6c/.mi3-abi-checked
 
 info:
